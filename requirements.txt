@@ -1,0 +1,11 @@
+pandas
+numpy
+scikit-learn
+lightgbm
+scipy
+requests
+beautifulsoup4
+pyTelegramBotAPI
+schedule
+tenacity
+invoke
