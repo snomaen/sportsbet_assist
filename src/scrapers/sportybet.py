@@ -185,15 +185,16 @@ class OddsAPI:
     def _market_label(self, market_type, side, line=None):
         if market_type == "winner":
             return f"{side} winner"
-        if market_type == "asian_spread":
+        if market_type in {"asian_spread", "spread"}:
             sign = "+" if line and line > 0 else ""
             return f"{side} {sign}{line}"
         return f"{market_type}:{side}"
 
-    def _normalize_market_type(self, market):
+    def _normalize_market_type(self, sport, market):
         bet_type = self._coerce_text(market.get("betTypeID") or market.get("betType")).lower()
         market_name = self._coerce_text(market.get("marketName") or market.get("name")).lower()
         period = self._coerce_text(market.get("periodID")).lower()
+        normalized_sport = self._league_id_for(sport).lower()
 
         if period and period not in {"game", "match", "regulation", "full", "full_match"}:
             return None
@@ -202,7 +203,10 @@ class OddsAPI:
         if bet_type in {"ml", "ml3way"} or "moneyline" in market_name:
             return "winner"
         if bet_type == "sp" and "full match" in market_name:
-            return "asian_spread"
+            if normalized_sport in {"epl", "bundesliga", "la_liga", "uefa_champions_league"}:
+                return "asian_spread"
+            if normalized_sport in {"nba", "handball"}:
+                return "spread"
         return None
 
     def _extract_supported_markets(self, sport, event):
@@ -216,7 +220,7 @@ class OddsAPI:
             if not isinstance(market, dict):
                 continue
 
-            market_type = self._normalize_market_type(market)
+            market_type = self._normalize_market_type(sport, market)
             if not market_type:
                 continue
 
@@ -225,7 +229,7 @@ class OddsAPI:
                 continue
 
             line = None
-            if market_type == "asian_spread":
+            if market_type in {"asian_spread", "spread"}:
                 try:
                     line = float(market.get("bookSpread") or market.get("fairSpread"))
                 except (TypeError, ValueError):

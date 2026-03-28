@@ -21,6 +21,7 @@ class MatchFeatureBuilder:
         odds = match.get("odds", {}) if isinstance(match.get("odds"), dict) else {}
         home_odd = cls._safe_float(odds.get("home"))
         away_odd = cls._safe_float(odds.get("away"))
+        sport_key = str(sport or "").strip().lower()
 
         market_home_prob = (1 / home_odd) if home_odd and home_odd > 1 else 0.5
         market_away_prob = (1 / away_odd) if away_odd and away_odd > 1 else max(
@@ -32,12 +33,12 @@ class MatchFeatureBuilder:
         away_team = str(match.get("away_team", ""))
 
         features = {
-            "market_home_prob": market_home_prob,
-            "market_away_prob": market_away_prob,
+            "market_home_prob": cls._sport_market_prob(sport_key, market_home_prob),
+            "market_away_prob": cls._sport_market_prob(sport_key, market_away_prob),
             "market_overround": market_overround,
             "rank_edge": cls._rank_edge(match),
-            "form_edge": cls._form_edge(match),
-            "scoring_edge": cls._scoring_edge(match),
+            "form_edge": cls._sport_edge_scale(sport_key, cls._form_edge(match)),
+            "scoring_edge": cls._sport_edge_scale(sport_key, cls._scoring_edge(match)),
             "rest_edge": cls._rest_edge(match),
             "name_edge": cls._name_edge(home_team, away_team),
             "surface_code": cls._surface_code(sport, match),
@@ -64,6 +65,22 @@ class MatchFeatureBuilder:
         if home is None or away is None:
             return 0.0
         return max(-1.0, min(1.0, (home - away) / scale))
+
+    @staticmethod
+    def _sport_market_prob(sport, probability):
+        if sport in {"tennis", "atp"}:
+            return 0.5 + ((probability - 0.5) * 0.85)
+        if sport in {"basketball", "nba"}:
+            return 0.5 + ((probability - 0.5) * 0.90)
+        return probability
+
+    @staticmethod
+    def _sport_edge_scale(sport, value):
+        if sport in {"tennis", "atp"}:
+            return value * 0.75
+        if sport in {"basketball", "nba"}:
+            return value * 0.85
+        return value
 
     @classmethod
     def _rank_edge(cls, match):

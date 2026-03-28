@@ -13,7 +13,7 @@ A personal betting assistant that estimates outcomes for football, tennis, baske
 - Odds fetching:
   - SportsGameOdds for football and basketball
   - API Tennis for ATP tennis
-- Value bet detection: identifies bets with EV >= 8%
+- Value bet detection: per-sport minimum edge thresholds with longshot warnings
 - Staking: half-Kelly criterion for dynamic stake sizing
 - Alerts: Telegram notifications for actionable bets
 - Risk controls: daily bet limits and max stake controls
@@ -33,23 +33,30 @@ Sports API -> Odds normalization -> Prediction engine -> Value bet filter -> SQL
    - `TELEGRAM_TOKEN`: Telegram bot token
    - `TELEGRAM_CHAT_ID`: Telegram chat ID
    - `SPORTS_TO_CHECK` (optional): comma-separated league IDs, defaults to `EPL,NBA`
-   - `MIN_EDGE` (optional): minimum edge threshold, defaults to `0.08`
+   - `MIN_EDGE` (optional): global fallback minimum edge threshold, defaults to `0.08`
+   - `MIN_EDGE_FOOTBALL`, `MIN_EDGE_BASKETBALL`, `MIN_EDGE_TENNIS`, `MIN_EDGE_HANDBALL` (optional): per-sport edge thresholds
    - `MAX_EDGE` (optional): maximum safe-mode edge, defaults to `0.35`
    - `SAFE_MODE` (optional): `true`/`false`, defaults to `true`
    - `SCHEDULE_INTERVAL_MINUTES` (optional): grouped Telegram summary interval, defaults to `20`
    - `MAX_ODDS_FOOTBALL`, `MAX_ODDS_BASKETBALL`, `MAX_ODDS_TENNIS`, `MAX_ODDS_HANDBALL` (optional): per-sport odds caps
-   - `MARKET_TYPES_EPL`, `MARKET_TYPES_NBA`, `MARKET_TYPES_ATP` (optional): comma-separated market types such as `winner,asian_spread`
+   - `MARKET_TYPES_EPL`, `MARKET_TYPES_NBA`, `MARKET_TYPES_ATP` (optional): comma-separated market types such as `winner,asian_spread` or `winner,spread`
 4. Run the assistant: `python src/main.py` or `invoke run-app`
 
 ## Runtime Commands
 
 - `leagues`: list generic sports plus a curated league-ID shortlist checked against SportsGameOdds and API Tennis
 - `status`: show active leagues, sources, filters, Telegram, and scheduler config
+- `backtest`: summarize stored picks by sport so you can review noise, longshots, and total tracked PnL
 - `check`: preview value bets without sending alerts or writing to the database
 - `run`: evaluate odds and persist/send qualifying bets
 - `schedule`: send grouped Telegram summaries every configured interval
 - `recent`: show recent stored bets
 - `telegram-test`: send a Telegram test message
+
+`check` now flags noisy candidates inline:
+- `!longshot`: odds are above the sport-specific caution threshold
+- `!high_ev`: edge is unusually large and worth extra review
+- `!low_confidence`: probability is still relatively weak even though the pick qualified
 
 ## Repo Hygiene
 

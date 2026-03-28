@@ -67,7 +67,7 @@ class BettingAssistant:
     MAX_EDGE = 0.35
     DEFAULT_ALLOWED_MARKETS = {
         "EPL": ("winner", "asian_spread"),
-        "NBA": ("winner",),
+        "NBA": ("winner", "spread"),
         "ATP": ("winner",),
         "HANDBALL": ("winner",),
     }
@@ -81,15 +81,23 @@ class BettingAssistant:
     SAFE_MAX_ODDS = 4.5
     SAFE_MIN_PROBABILITY = 0.50
     SAFE_MAX_STAKE = 50.0
+    DEFAULT_MIN_EDGE_BY_SPORT = {
+        "football": 0.08,
+        "basketball": 0.12,
+        "tennis": 0.10,
+        "handball": 0.12,
+    }
     CALIBRATION_SHRINK = {
         "football": 0.80,
         "basketball": 0.72,
         "tennis": 0.76,
+        "handball": 0.78,
     }
     CALIBRATION_WEIGHTS = {
         "football": 0.38,
         "basketball": 0.48,
         "tennis": 0.42,
+        "handball": 0.36,
     }
     MAX_MARKET_DELTA = {
         "football": 0.18,
@@ -103,6 +111,8 @@ class BettingAssistant:
         "help": "help",
         "sports": "leagues",
         "leagues": "leagues",
+        "status": "status",
+        "backtest": "backtest",
         "schedule": "schedule",
         "scheduler": "schedule",
         "preview": "check",
@@ -137,6 +147,7 @@ class BettingAssistant:
         self.schedule_interval_minutes = int(
             self._load_float_env("SCHEDULE_INTERVAL_MINUTES", 20)
         )
+        self.min_edge_by_sport = self._load_min_edge_by_sport()
         self.max_odds_by_sport = self._load_max_odds_by_sport()
         self.daily_bets = 0
         self.max_daily_bets = 15
@@ -186,13 +197,19 @@ class BettingAssistant:
     def _load_max_odds_by_sport(self):
         defaults = {
             "football": 4.5,
-            "basketball": 4.0,
-            "tennis": 4.5,
+            "basketball": 3.5,
+            "tennis": 3.5,
             "handball": 4.2,
         }
         configured = {}
         for sport, default in defaults.items():
             configured[sport] = self._load_float_env(f"MAX_ODDS_{sport.upper()}", default)
+        return configured
+
+    def _load_min_edge_by_sport(self):
+        configured = {}
+        for sport, default in self.DEFAULT_MIN_EDGE_BY_SPORT.items():
+            configured[sport] = self._load_float_env(f"MIN_EDGE_{sport.upper()}", default)
         return configured
 
     def _load_safe_mode(self):
@@ -261,6 +278,20 @@ class BettingAssistant:
     def _max_odds_for_sport(self, sport):
         normalized_sport = self._normalize_sport_for_model(sport)
         return self.max_odds_by_sport.get(normalized_sport, self.SAFE_MAX_ODDS)
+
+    def _min_edge_for_sport(self, sport):
+        normalized_sport = self._normalize_sport_for_model(sport)
+        return self.min_edge_by_sport.get(normalized_sport, self.min_edge)
+
+    def _longshot_threshold_for_sport(self, sport):
+        normalized_sport = self._normalize_sport_for_model(sport)
+        defaults = {
+            "football": 4.0,
+            "basketball": 3.2,
+            "tennis": 3.2,
+            "handball": 3.5,
+        }
+        return defaults.get(normalized_sport, 4.0)
 
     def _calibrate_probability(self, sport, raw_probability, implied_probability):
         normalized_sport = self._normalize_sport_for_model(sport)
@@ -335,6 +366,34 @@ class BettingAssistant:
             match["away_team"],
             features,
         )
+
+    def _basketball_spread_probability(self, match, side, line):
+        basketball_predictor = getattr(self.predictor, "basketball", None)
+        if basketball_predictor is None or not hasattr(
+            basketball_predictor, "spread_cover_probability"
+        ):
+            return None
+
+        raw_features = match.get("features")
+        if isinstance(raw_features, dict):
+            features = raw_features
+        elif raw_features:
+            features = raw_features
+        else:
+            features = MatchFeatureBuilder.build("basketball", match)
+
+        cover_probability = basketball_predictor.spread_cover_probability(
+            match["home_team"],
+            match["away_team"],
+            line,
+            side,
+            features,
+        )
+        return {
+            "win_prob": cover_probability,
+            "push_prob": 0.0,
+            "cover_prob": cover_probability,
+        }
 
     def _market_outcomes(self, sport, match, probabilities, market):
         normalized_sport = self._normalize_sport_for_model(sport)
@@ -417,7 +476,21 @@ class BettingAssistant:
                     "push_prob": margin_probs["home_by_1"],
                     "cover_prob": away_prob + draw_prob + margin_probs["home_by_1"],
                 }
+        if market_type == "spread" and normalized_sport == "basketball":
+            return self._basketball_spread_probability(match, side, line)
         return None
+
+    def _warning_flags(self, sport, market, recommendation):
+        flags = []
+        if recommendation["odds"] >= self._longshot_threshold_for_sport(sport):
+            flags.append("longshot")
+        if recommendation["ev"] >= 0.40:
+            flags.append("high_ev")
+        if recommendation["prob"] < 0.40:
+            flags.append("low_confidence")
+        if market.get("market_type") == "spread":
+            flags.append("spread")
+        return flags
 
     def _safe_mode_reasons(self, recommendation):
         reasons = []
@@ -477,7 +550,7 @@ class BettingAssistant:
             if edge <= 0 or calibrated_win_probability <= 0:
                 rejection_reasons.append(f"{market.get('label', 'market')}: no value over market")
                 continue
-            if edge < self.min_edge:
+            if edge < self._min_edge_for_sport(sport):
                 rejection_reasons.append(f"{market.get('label', 'market')}: edge below threshold")
                 continue
 
@@ -510,6 +583,12 @@ class BettingAssistant:
                 "ev": edge,
                 "stake": stake,
             }
+            recommendation["source"] = (
+                "API Tennis"
+                if self._normalize_sport_for_model(sport) == "tennis"
+                else "SportsGameOdds"
+            )
+            recommendation["warning_flags"] = self._warning_flags(sport, market, recommendation)
 
             if safe_mode:
                 safe_reasons = self._safe_mode_reasons(recommendation)
@@ -537,6 +616,12 @@ class BettingAssistant:
             recommendation["odds"],
             recommendation["ev"],
             recommendation["stake"],
+            market_type=recommendation.get("market_type"),
+            market_label=recommendation.get("market_label"),
+            line=recommendation.get("line"),
+            push_prob=recommendation.get("push_prob"),
+            warning_flags=",".join(recommendation.get("warning_flags", [])),
+            source=recommendation.get("source"),
         )
         self.daily_bets += 1
         self.bankroll -= recommendation["stake"]
@@ -600,7 +685,7 @@ class BettingAssistant:
 
         while True:
             raw_cmd = input(
-                "\nCommand (help/leagues/check/run/schedule/recent/telegram-test/exit): "
+                "\nCommand (help/leagues/status/backtest/check/run/schedule/recent/telegram-test/exit): "
             ).strip().lower()
             cmd = self.COMMAND_ALIASES.get(raw_cmd)
             if not cmd:
@@ -646,6 +731,8 @@ class BettingAssistant:
                     )
             elif cmd == "status":
                 self.print_status()
+            elif cmd == "backtest":
+                self.print_backtest_summary()
             elif cmd == "schedule":
                 self.run_scheduler()
             elif cmd in {"check", "run"}:
@@ -711,9 +798,13 @@ class BettingAssistant:
                             print("Match                                      Market        Prob    Odds    EV      Stake")
                             print("---------------------------------------------------------------------------------------")
                             for row in sport_rows:
+                                warning_suffix = ""
+                                if row.get("warning_flags"):
+                                    warning_suffix = " !" + ",".join(row["warning_flags"])
                                 print(
                                     f"{row['match']:<42}{row['market_label']:<14}{row['prob']:<8.2f}"
                                     f"{row['odds']:<8.2f}{row['ev']:<8.2%}${row['stake']:<7.2f}"
+                                    f"{warning_suffix}"
                                 )
                         print(f"Total value bets: {len(recommendations)}")
                         if preview_only:
@@ -780,17 +871,19 @@ class BettingAssistant:
         print("  help          Show this guide")
         print("  leagues       List sports and curated league IDs across SportsGameOdds and API Tennis")
         print("  status        Show active leagues, sources, filters, Telegram, and scheduler config")
+        print("  backtest      Summarize stored picks by sport so you can review noise and longshots")
         print("  check         Preview best picks after calibration; no alerts and no database writes")
         print("  run           Execute only safe-mode-qualified picks; sends alerts and stores them in SQLite")
         print("  schedule      Send grouped Telegram summaries every configured interval")
         print("  recent        Show bets previously stored by 'run'")
         print("  telegram-test Send a Telegram test message using your configured bot")
         print("  exit          Quit the app")
-        print("\nMarkets by default: EPL winner/asian_spread, NBA winner, ATP winner")
+        print("\nMarkets by default: EPL winner/asian_spread, NBA winner/spread, ATP winner")
         print("Data sources: SportsGameOdds for EPL/NBA and API Tennis for ATP")
         print(f"Scheduler interval: {self.schedule_interval_minutes} minutes")
         print(f"Tracked leagues right now: {', '.join(self.sports)}")
-        print("Recommended flow: leagues -> check -> telegram-test -> run")
+        print("Preview warnings: !longshot, !high_ev, !low_confidence help flag noisy picks quickly.")
+        print("Recommended flow: leagues -> status -> check -> telegram-test -> run -> backtest")
 
     def print_status(self):
         print("\nStatus:")
@@ -801,10 +894,39 @@ class BettingAssistant:
         print(f"- Safe mode: {'on' if self.safe_mode else 'off'}")
         print(f"- MIN_EDGE: {self.min_edge:.2f}")
         print(f"- MAX_EDGE: {self.max_edge:.2f}")
+        print("- Min edge by sport:")
+        for sport in ("football", "basketball", "tennis", "handball"):
+            print(f"  {sport}: {self.min_edge_by_sport[sport]:.2f}")
         print("- Max odds by sport:")
         for sport in ("football", "basketball", "tennis", "handball"):
             print(f"  {sport}: {self.max_odds_by_sport[sport]:.2f}")
         print("- Database path: data/betting.db")
+
+    def print_backtest_summary(self):
+        print("\nBacktest summary:")
+        df = self.db.get_backtest_summary()
+        if df.empty:
+            print("No recorded picks yet.")
+            print("Use 'run' to store picks first, then review the summary here.")
+            return
+
+        display = df.copy()
+        for column in ("avg_ev", "avg_odds", "total_pnl"):
+            if column in display:
+                display[column] = display[column].fillna(0.0)
+        print(
+            display[
+                [
+                    "sport",
+                    "picks",
+                    "avg_ev",
+                    "avg_odds",
+                    "longshots",
+                    "settled_picks",
+                    "total_pnl",
+                ]
+            ]
+        )
 
     def run_cycle_with_summary(self, preview_only=True):
         try:

@@ -31,6 +31,22 @@ class TestModels(unittest.TestCase):
         self.assertAlmostEqual(sum(probs), 1.0, places=4)
         self.assertTrue(all(0 <= p <= 1 for p in probs))
 
+    def test_basketball_spread_probability(self):
+        predictor = BasketballPredictor()
+        probability = predictor.spread_cover_probability(
+            "Team1",
+            "Team2",
+            -4.5,
+            "home",
+            {
+                "scoring_edge": 0.20,
+                "form_edge": 0.10,
+                "rest_edge": 0.05,
+            },
+        )
+        self.assertGreater(probability, 0.5)
+        self.assertLess(probability, 1.0)
+
     def test_ensemble(self):
         ensemble = EnsemblePredictor(
             FootballPredictor(),

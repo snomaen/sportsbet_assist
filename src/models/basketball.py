@@ -72,10 +72,7 @@ class BasketballPredictor:
         return feature_array
 
     def predict_match(self, team1, team2, features):
-        rating1 = self.efficiency_ratings.get(team1, self.base_rating) + self.home_edge
-        rating2 = self.efficiency_ratings.get(team2, self.base_rating)
-
-        diff = rating1 - rating2
+        diff = self.expected_margin(team1, team2, features)
         rating_prob = 1 / (1 + np.exp(-diff / 8))
         model_prob = self._feature_probability(features)
 
@@ -86,6 +83,25 @@ class BasketballPredictor:
 
         final_prob1 = float(np.clip(final_prob1, 0.0, 1.0))
         return final_prob1, 1 - final_prob1
+
+    def expected_margin(self, team1, team2, features):
+        rating1 = self.efficiency_ratings.get(team1, self.base_rating) + self.home_edge
+        rating2 = self.efficiency_ratings.get(team2, self.base_rating)
+        diff = rating1 - rating2
+
+        if isinstance(features, dict):
+            diff += 8.0 * float(features.get("scoring_edge", 0.0))
+            diff += 4.0 * float(features.get("form_edge", 0.0))
+            diff += 2.0 * float(features.get("rest_edge", 0.0))
+        return float(diff)
+
+    def spread_cover_probability(self, team1, team2, line, side, features):
+        expected_margin = self.expected_margin(team1, team2, features)
+        adjusted_margin = expected_margin - float(line or 0.0)
+        if str(side or "").lower() == "away":
+            adjusted_margin = -expected_margin - float(line or 0.0)
+        probability = 1 / (1 + np.exp(-adjusted_margin / 9.0))
+        return float(np.clip(probability, 0.0, 1.0))
 
     def train_lgb(self, X, y):
         self.lgb_model = lgb.LGBMClassifier()

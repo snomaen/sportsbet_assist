@@ -200,6 +200,63 @@ class TestBettingAssistant(unittest.TestCase):
         self.assertIsNone(details["recommendation"])
         self.assertIn("home winner: odds above sport max", details["rejections"])
 
+    def test_per_sport_min_edge_applies_to_basketball(self):
+        assistant = BettingAssistant()
+        assistant.min_edge_by_sport["basketball"] = 0.20
+
+        class StubPredictor:
+            def predict(self, sport, home, away, *, features=None, surface="hard"):
+                return (0.52, 0.48)
+
+        assistant.predictor = StubPredictor()
+        details = assistant.evaluate_match_details(
+            "NBA",
+            {
+                "home_team": "Pacers",
+                "away_team": "Clippers",
+                "commence_time": "2026-03-27T12:00:00Z",
+                "markets": [
+                    {
+                        "market_type": "winner",
+                        "side": "home",
+                        "odds": 2.2,
+                        "label": "home winner",
+                    }
+                ],
+            },
+        )
+
+        self.assertIsNone(details["recommendation"])
+        self.assertIn("home winner: edge below threshold", details["rejections"])
+
+    def test_longshot_warning_is_added(self):
+        assistant = BettingAssistant()
+
+        class StubPredictor:
+            def predict(self, sport, home, away, *, features=None, surface="hard"):
+                return (0.60, 0.40)
+
+        assistant.predictor = StubPredictor()
+        details = assistant.evaluate_match_details(
+            "NBA",
+            {
+                "home_team": "Pacers",
+                "away_team": "Clippers",
+                "commence_time": "2026-03-27T12:00:00Z",
+                "markets": [
+                    {
+                        "market_type": "winner",
+                        "side": "home",
+                        "odds": 3.2,
+                        "label": "home winner",
+                    }
+                ],
+            },
+        )
+
+        self.assertIsNotNone(details["recommendation"])
+        self.assertIn("longshot", details["recommendation"]["warning_flags"])
+
 
 if __name__ == "__main__":
     unittest.main()
